@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Food Rescue — live matching dashboard</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <style>
+    :root{ --bg:#f5f7fa; --card:#fff; --ink:#0f172a; --muted:#64748b; --line:#e2e8f0;
+           --blue:#1f6feb; --green:#12a150; --red:#e5484d; --amber:#d97706; }
+    *{ box-sizing:border-box; }
+    body{ margin:0; background:var(--bg); color:var(--ink);
+          font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; }
+    header{ background:#0f172a; color:#fff; padding:18px 22px; }
+    header h1{ margin:0; font-size:22px; letter-spacing:-0.3px; }
+    header p{ margin:4px 0 0; color:#94a3b8; font-size:14px; }
+    .badge{ display:inline-block; font-size:12px; background:#12a150; color:#fff;
+            padding:2px 8px; border-radius:999px; margin-left:8px; vertical-align:middle; }
+    .wrap{ max-width:1140px; margin:0 auto; padding:18px; }
+    .grid{ display:grid; grid-template-columns:1.5fr 1fr; gap:16px; }
+    @media (max-width:900px){ .grid{ grid-template-columns:1fr; } }
+    .card{ background:var(--card); border:1px solid var(--line); border-radius:14px; overflow:hidden; }
+    #map{ height:520px; width:100%; }
+    @media (max-width:900px){ #map{ height:360px; } }
+    .panel{ padding:16px; }
+    .stats{ display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-bottom:14px; }
+    .stat{ background:#f8fafc; border:1px solid var(--line); border-radius:10px; padding:10px; }
+    .stat .n{ font-size:22px; font-weight:800; }
+    .stat .l{ font-size:12px; color:var(--muted); }
+    .btns{ display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px; }
+    button{ font:inherit; border-radius:9px; padding:9px 14px; cursor:pointer; border:1px solid var(--line); background:#fff; }
+    button.primary{ background:var(--blue); color:#fff; border-color:var(--blue); }
+    button.green{ background:var(--green); color:#fff; border-color:var(--green); }
+    button:disabled{ opacity:.55; cursor:default; }
+    .status{ font-size:13px; color:var(--muted); min-height:18px; margin-bottom:10px; }
+    h3{ margin:16px 0 8px; font-size:15px; }
+    .legend{ display:flex; gap:14px; font-size:12px; color:var(--muted); margin-bottom:10px; flex-wrap:wrap; }
+    .dot{ display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:5px; vertical-align:middle; }
+    .row{ display:flex; align-items:center; justify-content:space-between; padding:9px 0; border-bottom:1px solid var(--line); font-size:14px; }
+    .row:last-child{ border-bottom:none; }
+    .row .to{ color:var(--green); font-weight:600; }
+    .row.miss .to{ color:var(--red); }
+    .muted{ color:var(--muted); font-size:12px; }
+    form{ display:grid; grid-template-columns:1fr 80px; gap:8px; margin-top:6px; }
+    input{ font:inherit; padding:8px; border:1px solid var(--line); border-radius:8px; width:100%; }
+    form button{ grid-column:1 / -1; }
+    footer{ text-align:center; color:var(--muted); font-size:13px; padding:20px; }
+    footer a{ color:var(--blue); }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap" style="padding:0;">
+      <h1>Food Rescue <span class="badge">live</span></h1>
+      <p>Routing surplus food to nearby charities with a geospatial matching algorithm.</p>
+    </div>
+  </header>
+
+  <div class="wrap">
+    <div class="grid">
+      <div class="card"><div id="map"></div></div>
+
+      <div class="card panel">
+        <div class="stats">
+          <div class="stat"><div class="n" id="s-donations">0</div><div class="l">Donations</div></div>
+          <div class="stat"><div class="n" id="s-matched">0</div><div class="l">Matched</div></div>
+          <div class="stat"><div class="n" id="s-meals">0</div><div class="l">Meals rescued</div></div>
+        </div>
+
+        <div class="btns">
+          <button class="green" id="seedBtn">Load sample data</button>
+          <button class="primary" id="matchBtn">Run matching</button>
+        </div>
+        <div class="status" id="status"></div>
+
+        <div class="legend">
+          <span><span class="dot" style="background:#12a150"></span>Charity</span>
+          <span><span class="dot" style="background:#1f6feb"></span>Matched donor</span>
+          <span><span class="dot" style="background:#e5484d"></span>Unmatched</span>
+        </div>
+
+        <h3>Add a donation <span class="muted">(click the map to set location)</span></h3>
+        <form id="donForm">
+          <input id="donor" placeholder="Donor name" required />
+          <input id="meals" type="number" placeholder="Meals" min="1" value="80" required />
+          <button class="primary" type="submit">Add donation</button>
+        </form>
+
+        <h3>Matches</h3>
+        <div id="results"><div class="muted">Load sample data, then run matching.</div></div>
+      </div>
+    </div>
+  </div>
+
+  <footer>
+    Built by Milap Kothari · <a href="https://github.com/milap1afk/food-rescue-api">API repo</a> ·
+    <a href="https://food-rescue-api-1.onrender.com/docs">API docs</a>
+  </footer>
+
+  <script>
+    const API = "https://food-rescue-api-1.onrender.com";
+    const inr = new Intl.NumberFormat("en-IN");
+
+    const map = L.map("map").setView([12.972, 77.594], 12);
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      attribution: "© OpenStreetMap", maxZoom: 19,
+    }).addTo(map);
+    const markers = L.layerGroup().addTo(map);
+    const lines = L.layerGroup().addTo(map);
+
+    let charities = [], donations = [], pendingLatLng = null, tempMarker = null;
+
+    const $ = (id) => document.getElementById(id);
+    const setStatus = (msg) => { $("status").textContent = msg || ""; };
+
+    async function api(path, method = "GET") {
+      const res = await fetch(API + path, { method });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      return res.json();
+    }
+
+    // Let the user click the map to drop a donation location.
+    map.on("click", (e) => {
+      pendingLatLng = e.latlng;
+      if (tempMarker) tempMarker.remove();
+      tempMarker = L.circleMarker(e.latlng, { radius: 8, color: "#d97706", fillColor: "#d97706", fillOpacity: .9 })
+        .addTo(map).bindPopup("New donation location").openPopup();
+    });
+
+    function charityById(id) { return charities.find((c) => c.id === id); }
+
+    function render() {
+      markers.clearLayers(); lines.clearLayers();
+
+      charities.forEach((c) => {
+        L.circleMarker([c.lat, c.lng], { radius: 9, color: "#12a150", fillColor: "#12a150", fillOpacity: .85 })
+          .bindPopup(`<b>${c.name}</b><br>remaining: ${c.capacity} meals`).addTo(markers);
+      });
+
+      donations.forEach((d) => {
+        const matched = d.status === "matched";
+        const color = matched ? "#1f6feb" : (d.status === "unmatched" ? "#e5484d" : "#94a3b8");
+        L.circleMarker([d.lat, d.lng], { radius: 7, color, fillColor: color, fillOpacity: .85 })
+          .bindPopup(`<b>${d.donor}</b><br>${d.meals} meals · ${d.status}`).addTo(markers);
+        if (matched && d.matched_charity_id) {
+          const c = charityById(d.matched_charity_id);
+          if (c) L.polyline([[d.lat, d.lng], [c.lat, c.lng]],
+            { color: "#94a3b8", weight: 2, dashArray: "5,5" }).addTo(lines);
+        }
+      });
+
+      // stats
+      const matched = donations.filter((d) => d.status === "matched");
+      $("s-donations").textContent = donations.length;
+      $("s-matched").textContent = matched.length;
+      $("s-meals").textContent = inr.format(matched.reduce((s, d) => s + d.meals, 0));
+
+      // results list
+      const box = $("results");
+      if (!donations.length) { box.innerHTML = '<div class="muted">No donations yet.</div>'; return; }
+      box.innerHTML = donations.map((d) => {
+        if (d.status === "matched") {
+          const c = charityById(d.matched_charity_id);
+          return `<div class="row"><span>${d.donor} <span class="muted">(${d.meals})</span></span>
+                  <span class="to">${c ? c.name : "?"} · ${d.distance_km} km</span></div>`;
+        }
+        if (d.status === "unmatched")
+          return `<div class="row miss"><span>${d.donor} <span class="muted">(${d.meals})</span></span><span class="to">no room</span></div>`;
+        return `<div class="row"><span>${d.donor} <span class="muted">(${d.meals})</span></span><span class="muted">pending</span></div>`;
+      }).join("");
+    }
+
+    async function refresh() {
+      [charities, donations] = await Promise.all([api("/charities"), api("/donations")]);
+      render();
+    }
+
+    async function withBusy(btn, label, fn) {
+      const original = btn.textContent; btn.disabled = true; btn.textContent = label;
+      try { await fn(); setStatus(""); }
+      catch (e) { setStatus("Error: " + e.message + " (free-tier API may be waking up — try again in ~30s)"); }
+      finally { btn.disabled = false; btn.textContent = original; }
+    }
+
+    $("seedBtn").onclick = () => withBusy($("seedBtn"), "Loading…", async () => {
+      setStatus("Loading sample data…"); await api("/seed", "POST"); await refresh();
+    });
+    $("matchBtn").onclick = () => withBusy($("matchBtn"), "Matching…", async () => {
+      setStatus("Running the matching algorithm…"); await api("/match", "POST"); await refresh();
+    });
+
+    $("donForm").onsubmit = async (e) => {
+      e.preventDefault();
+      if (!pendingLatLng) { setStatus("Click the map to set the donation's location first."); return; }
+      const body = { donor: $("donor").value, meals: +$("meals").value,
+                     lat: pendingLatLng.lat, lng: pendingLatLng.lng };
+      setStatus("Adding donation…");
+      try {
+        await fetch(API + "/donations", { method: "POST",
+          headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+        $("donor").value = ""; if (tempMarker) { tempMarker.remove(); tempMarker = null; } pendingLatLng = null;
+        await refresh(); setStatus("Added. Click 'Run matching' to place it.");
+      } catch (err) { setStatus("Error: " + err.message); }
+    };
+
+    // initial load (handles cold start)
+    (async () => {
+      setStatus("Connecting to the live API (free tier may take ~30s to wake)…");
+      try { await refresh(); setStatus(""); }
+      catch (e) { setStatus("API waking up… click 'Load sample data' in a moment."); }
+    })();
+  </script>
+</body>
+</html>
